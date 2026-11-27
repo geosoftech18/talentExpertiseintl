@@ -1,6 +1,9 @@
-# Force npm (this repo uses package-lock.json, not pnpm)
+# This app uses npm + package-lock.json.
+# Coolify may still pass --install-cmd 'pnpm ...'; from its UI setting,
+# so pnpm is also installed as a fallback so that command does not fail.
+
 [phases.setup]
-nixPkgs = ["nodejs_22", "npm-9_x"]
+nixPkgs = ["nodejs_22", "npm-9_x", "pnpm"]
 
 [phases.install]
 cmds = ["npm ci --legacy-peer-deps || npm install --legacy-peer-deps"]
