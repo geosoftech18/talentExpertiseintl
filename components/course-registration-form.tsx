@@ -29,6 +29,41 @@ import {
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || '')
 const allCountries = ALL_COUNTRIES_ISO
 
+/** Split a full name from login/session into first / middle / last parts. */
+function splitFullName(fullName: string): {
+  firstName: string
+  middleName: string
+  lastName: string
+} {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) {
+    return { firstName: '', middleName: '', lastName: '' }
+  }
+  if (parts.length === 1) {
+    return { firstName: parts[0], middleName: '', lastName: '' }
+  }
+  if (parts.length === 2) {
+    return { firstName: parts[0], middleName: '', lastName: parts[1] }
+  }
+  return {
+    firstName: parts[0],
+    middleName: parts.slice(1, -1).join(' '),
+    lastName: parts[parts.length - 1],
+  }
+}
+
+/** Join name parts into a single full name for DB / certificate. */
+function composeFullName(
+  firstName: string,
+  middleName: string,
+  lastName: string
+): string {
+  return [firstName, middleName, lastName]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
 const detectCountryCode = (phoneNumber: string, currentCountryCode: string = DEFAULT_PHONE_COUNTRY_CODE): string => {
   if (!phoneNumber || phoneNumber.trim().length === 0) {
     return currentCountryCode
@@ -236,6 +271,10 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
   const [formData, setFormData] = useState({
     scheduleId: selectedScheduleId || '',
     title: '',
+    firstName: '',
+    middleName: '',
+    lastName: '',
+    // Combined full name stored in DB / used on certificate (kept in sync with parts)
     name: '',
     email: '',
     designation: '',
@@ -291,14 +330,28 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
     return null
   }
 
-  // Auto-fill name and email from session when available
+  // Auto-fill name parts and email from session when available
   useEffect(() => {
     if (session?.user) {
-      setFormData(prev => ({
-        ...prev,
-        name: prev.name || session.user.name || '',
-        email: prev.email || session.user.email || '',
-      }))
+      const sessionName = session.user.name || ''
+      const parts = splitFullName(sessionName)
+      setFormData((prev) => {
+        const alreadyHasName =
+          prev.firstName.trim() || prev.lastName.trim() || prev.name.trim()
+        const nextFirst = alreadyHasName ? prev.firstName : parts.firstName
+        const nextMiddle = alreadyHasName ? prev.middleName : parts.middleName
+        const nextLast = alreadyHasName ? prev.lastName : parts.lastName
+        return {
+          ...prev,
+          firstName: nextFirst,
+          middleName: nextMiddle,
+          lastName: nextLast,
+          name: alreadyHasName
+            ? prev.name || composeFullName(nextFirst, nextMiddle, nextLast)
+            : composeFullName(nextFirst, nextMiddle, nextLast),
+          email: prev.email || session.user.email || '',
+        }
+      })
     }
   }, [session])
 
@@ -367,7 +420,14 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
           courseId: course.id,
           courseTitle: course.title,
           participants: participants,
-          registrationData: formData,
+          registrationData: {
+            ...formData,
+            name: composeFullName(
+              formData.firstName,
+              formData.middleName,
+              formData.lastName
+            ),
+          },
         }),
       })
 
@@ -404,8 +464,11 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
       if (!formData.title.trim()) {
         newErrors.title = 'Please select a title'
       }
-      if (!formData.name.trim()) {
-        newErrors.name = 'Name is required'
+      if (!formData.firstName.trim()) {
+        newErrors.firstName = 'First name is required'
+      }
+      if (!formData.lastName.trim()) {
+        newErrors.lastName = 'Last name is required'
       }
       if (!formData.email.trim()) {
         newErrors.email = 'Email is required'
@@ -506,6 +569,11 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
           },
           body: JSON.stringify({
             ...formData,
+            name: composeFullName(
+              formData.firstName,
+              formData.middleName,
+              formData.lastName
+            ),
             paymentMethod: 'invoice', // API expects lowercase 'invoice'
             courseId: course.id,
             courseTitle: course.title,
@@ -553,6 +621,11 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
         },
         body: JSON.stringify({
           ...formData,
+          name: composeFullName(
+            formData.firstName,
+            formData.middleName,
+            formData.lastName
+          ),
           courseId: course.id,
           courseTitle: course.title,
         }),
@@ -599,7 +672,8 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
     if (step === 1) {
       return formData.scheduleId.trim() && 
              formData.title.trim() && 
-             formData.name.trim() && 
+             formData.firstName.trim() && 
+             formData.lastName.trim() && 
              formData.email.trim() &&
              validateEmail(formData.email)
     }
@@ -625,7 +699,20 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
   }
 
   const handleFieldChange = (field: keyof typeof formData, value: string | boolean) => {
-    setFormData({ ...formData, [field]: value })
+    if (
+      field === 'firstName' ||
+      field === 'middleName' ||
+      field === 'lastName'
+    ) {
+      const next = {
+        ...formData,
+        [field]: value as string,
+      }
+      next.name = composeFullName(next.firstName, next.middleName, next.lastName)
+      setFormData(next)
+    } else {
+      setFormData({ ...formData, [field]: value })
+    }
     // Clear error for this field when user starts typing
     if (errors[field]) {
       setErrors({ ...errors, [field]: '' })
@@ -727,39 +814,80 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
                   {errors.scheduleId && <p className="text-xs text-red-600 mt-1">{errors.scheduleId}</p>}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="title" className="text-xs font-semibold text-slate-700">Title *</Label>
-                    <Select value={formData.title} onValueChange={(value) => handleFieldChange('title', value)}>
-                      <SelectTrigger className={`h-9 text-sm ${errors.title ? 'border-red-500' : ''}`}>
-                        <SelectValue placeholder="Select Title" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="mr">Mr.</SelectItem>
-                        <SelectItem value="mrs">Mrs.</SelectItem>
-                        <SelectItem value="ms">Ms.</SelectItem>
-                        <SelectItem value="eng">Eng.</SelectItem>
-                        <SelectItem value="dr">Dr.</SelectItem>
-                        <SelectItem value="prof">Prof.</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {errors.title && <p className="text-xs text-red-600 mt-1">{errors.title}</p>}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="name" className="text-xs font-semibold text-slate-700">
-                     Full Name *{' '}
-                      <span className="font-normal text-slate-500">(Entered name will be used on certificate)</span>
-                    </Label>
-                    <Input
-                      id="name"
-                      placeholder="Name*"
-                      className={`h-9 text-sm ${errors.name ? 'border-red-500' : ''}`}
-                      required
-                      value={formData.name}
-                      onChange={(e) => handleFieldChange('name', e.target.value)}
-                    />
-                    {errors.name && <p className="text-xs text-red-600 mt-1">{errors.name}</p>}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Title & Name *{' '}
+                    <span className="font-normal text-slate-500">
+                      (Entered name will be used on certificate)
+                    </span>
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-[6.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2.5 sm:gap-3">
+                    <div className="space-y-1 col-span-2 sm:col-span-1">
+                      <Label htmlFor="title" className="text-[11px] font-medium text-slate-600">
+                        Title *
+                      </Label>
+                      <Select value={formData.title} onValueChange={(value) => handleFieldChange('title', value)}>
+                        <SelectTrigger className={`h-9 text-sm w-full ${errors.title ? 'border-red-500' : ''}`}>
+                          <SelectValue placeholder="Title" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="mr">Mr.</SelectItem>
+                          <SelectItem value="mrs">Mrs.</SelectItem>
+                          <SelectItem value="ms">Ms.</SelectItem>
+                          <SelectItem value="eng">Eng.</SelectItem>
+                          <SelectItem value="dr">Dr.</SelectItem>
+                          <SelectItem value="prof">Prof.</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {errors.title && <p className="text-xs text-red-600 mt-1">{errors.title}</p>}
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="firstName" className="text-[11px] font-medium text-slate-600">
+                        First Name *
+                      </Label>
+                      <Input
+                        id="firstName"
+                        placeholder="First*"
+                        className={`h-9 text-sm ${errors.firstName ? 'border-red-500' : ''}`}
+                        required
+                        value={formData.firstName}
+                        onChange={(e) => handleFieldChange('firstName', e.target.value)}
+                        autoComplete="given-name"
+                      />
+                      {errors.firstName && (
+                        <p className="text-xs text-red-600 mt-1">{errors.firstName}</p>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="middleName" className="text-[11px] font-medium text-slate-600">
+                        Middle Name
+                      </Label>
+                      <Input
+                        id="middleName"
+                        placeholder="Middle"
+                        className="h-9 text-sm"
+                        value={formData.middleName}
+                        onChange={(e) => handleFieldChange('middleName', e.target.value)}
+                        autoComplete="additional-name"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="lastName" className="text-[11px] font-medium text-slate-600">
+                        Last Name *
+                      </Label>
+                      <Input
+                        id="lastName"
+                        placeholder="Last*"
+                        className={`h-9 text-sm ${errors.lastName ? 'border-red-500' : ''}`}
+                        required
+                        value={formData.lastName}
+                        onChange={(e) => handleFieldChange('lastName', e.target.value)}
+                        autoComplete="family-name"
+                      />
+                      {errors.lastName && (
+                        <p className="text-xs text-red-600 mt-1">{errors.lastName}</p>
+                      )}
+                    </div>
                   </div>
                 </div>
 
