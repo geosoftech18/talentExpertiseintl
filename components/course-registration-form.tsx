@@ -313,22 +313,6 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
   useEffect(() => {
     generateCaptcha()
   }, [])
-  
-  // Show loading state while checking authentication
-  if (isLoading) {
-    return (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-6 text-center">
-          <p className="text-gray-600">Checking authentication...</p>
-        </div>
-      </div>
-    )
-  }
-  
-  // Don't render form if not authenticated (will redirect)
-  if (!isAuthenticated) {
-    return null
-  }
 
   // Auto-fill name parts and email from session when available
   useEffect(() => {
@@ -386,6 +370,22 @@ export function CourseRegistrationForm({ course, schedules, selectedScheduleId, 
       })
     }
   }, [selectedScheduleId, schedules])
+
+  // Show loading state while checking authentication
+  if (isLoading) {
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+        <div className="bg-white rounded-lg p-6 text-center">
+          <p className="text-gray-600">Checking authentication...</p>
+        </div>
+      </div>
+    )
+  }
+
+  // Don't render form if not authenticated (will redirect)
+  if (!isAuthenticated) {
+    return null
+  }
 
   // Function to create payment intent
   const createPaymentIntent = async () => {
